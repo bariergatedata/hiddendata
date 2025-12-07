@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard Preventive Maintenance Gate Barrier</title>
+  <!-- Bootstrap (opsional, hanya untuk tampilan cepat) -->
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+    rel="stylesheet"
+  />
+  <!-- PapaParse untuk parsing CSV dari Google Sheet -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <!-- Chart.js untuk grafik sederhana -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Bootstrap JS bundle (wajib untuk modal, navbar toggle, dll) -->
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
+  <style>
+    body {
+      background-color: #f5f5f5;
+    }
+    .card-kpi {
+      border-left: 5px solid #0d6efd;
+    }
+    .table-responsive {
+      /* Hilangkan batas tinggi supaya semua baris terlihat */
+      max-height: none;
+      overflow-y: visible;
+      /* Jika kolom banyak, bisa scroll ke samping */
+      overflow-x: auto;
+    }
+    .table-hover tbody tr {
+      cursor: pointer;
+    }
+    /* Layout khusus tabel laporan terbaru */
+    .table-laporan-terbaru thead th,
+    .table-laporan-terbaru tbody td {
+      white-space: nowrap;
+      font-size: 0.875rem;
+    }
+    /* Kolom keluhan boleh melipat ke beberapa baris */
+    .table-laporan-terbaru td.keluhan-cell {
+      white-space: normal;
+      max-width: 260px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Navbar sederhana -->
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+    <div class="container-fluid">
+      <a class="navbar-brand fw-semibold" href="#">PM Gate Barrier Dashboard</a>
+      <button
+        class="navbar-toggler"
+        type="button"
+        data-bs-toggle="collapse"
+        data-bs-target="#navbarSupportedContent"
+        aria-controls="navbarSupportedContent"
+        aria-expanded="false"
+        aria-label="Toggle navigation"
+      >
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="navbarSupportedContent">
+        <ul class="navbar-nav ms-auto mb-2 mb-lg-0 small">
+          <li class="nav-item d-flex align-items-center text-white-50">
+            <span class="me-2">Terakhir update:</span>
+            <span id="last-updated" class="fw-semibold">-</span>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </nav>
+
+  <div class="container-fluid py-4">
+    <div class="mb-3">
+      <h2 class="mb-1">Dashboard Preventive Maintenance Gate Barrier</h2>
+      <p class="text-muted mb-0 small">
+        Monitoring laporan preventive maintenance gate barrier berbasis Google Spreadsheet, dengan filter lokasi, tanggal, dan pencarian cepat.
+      </p>
+    </div>
+
+    <div id="alert-area"></div>
+
+    <!-- KPI Cards -->
+    <div class="row g-3 mb-4">
+      <div class="col-md-4">
+        <div class="card card-kpi shadow-sm">
+          <div class="card-body">
+            <h6 class="card-title text-muted">Total Laporan</h6>
+            <h2 id="total-laporan" class="mb-0">0</h2>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card card-kpi shadow-sm">
+          <div class="card-body">
+            <h6 class="card-title text-muted">Lokasi Unik</h6>
+            <h2 id="total-lokasi" class="mb-0">0</h2>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card card-kpi shadow-sm">
+          <div class="card-body">
+            <h6 class="card-title text-muted">Perangkat Bisa Dimonitor</h6>
+            <h2 id="total-bisa-monitor" class="mb-0">0</h2>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ringkasan CTT mana saja gate digunakan / tidak digunakan (berdasarkan status terbaru per lokasi) -->
+    <div class="card shadow-sm mb-4">
+      <div class="card-header">Ringkasan Status Gate per CTT</div>
+      <div class="card-body small">
+        <div class="row">
+          <div class="col-md-6 mb-3 mb-md-0">
+            <h6 class="fw-semibold">Gate Digunakan</h6>
+            <ul id="list-gate-digunakan" class="mb-0"></ul>
+          </div>
+          <div class="col-md-6">
+            <h6 class="fw-semibold">Gate Tidak Digunakan</h6>
+            <ul id="list-gate-tidak-digunakan" class="mb-0"></ul>
+          </div>
+        </div>
+        <div class="text-muted small mt-2">
+          Berdasarkan <strong>status gate terbaru</strong> untuk tiap lokasi CTT.
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-4">
+      <!-- Tabel Laporan Terbaru -->
+      <div class="col-lg-8">
+        <div class="card shadow-sm">
+          <div class="card-header">
+            <div class="d-flex flex-column flex-lg-row justify-content-between gap-2 align-items-lg-end">
+              <div>
+                <span class="fw-semibold">Laporan Terbaru</span>
+                <div class="text-muted small">Klik baris untuk melihat detail lengkap laporan.</div>
+              </div>
+              <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
+                <div class="d-flex flex-column">
+                  <label for="filter-lokasi" class="form-label mb-1 small">Lokasi</label>
+                  <select id="filter-lokasi" class="form-select form-select-sm" style="min-width: 180px">
+                    <option value="">Semua Lokasi</option>
+                  </select>
+                </div>
+                <div class="d-flex flex-column">
+                  <label for="filter-start" class="form-label mb-1 small">Tanggal dari</label>
+                  <input id="filter-start" type="date" class="form-control form-control-sm" />
+                </div>
+                <div class="d-flex flex-column">
+                  <label for="filter-end" class="form-label mb-1 small">Tanggal sampai</label>
+                  <input id="filter-end" type="date" class="form-control form-control-sm" />
+                </div>
+                <div class="d-flex flex-column">
+                  <label for="filter-search" class="form-label mb-1 small">Cari (lokasi / staff / keluhan)</label>
+                  <input
+                    id="filter-search"
+                    type="text"
+                    class="form-control form-control-sm"
+                    placeholder="Ketik kata kunci..."
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive">
+              <table class="table table-striped table-hover mb-0 table-laporan-terbaru">
+                <thead class="table-light">
+                  <tr>
+                    <th>Tanggal</th>
+                    <th>Lokasi CTT (Pelabuhan)</th>
+                    <th>Kondisi Jaringan Gate Barier </th>
+                    <th>Kondisi Sensor Barcode</th>
+                    <th>Kondisi Rasberypi</th>
+                    <th>Kondisi Barier Motor Penggerak</th>
+                    <th>Kondisi Keseluruhan Gate Barier</th>
+                    <th>Status Gate Sebelum Maintenance</th>
+                    <th>Perangkat Bisa Di Monitor</th>
+                    <th>Keluhan Pengguna</th>
+                    <th class="text-center">Foto</th>
+                  </tr>
+                </thead>
+                <tbody id="table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Grafik ringkas -->
+      <div class="col-lg-4">
+        <div class="card shadow-sm mb-3">
+          <div class="card-header">Ringkasan Per Lokasi</div>
+          <div class="card-body">
+            <canvas id="chart-lokasi" height="200"></canvas>
+          </div>
+        </div>
+
+        <div class="card shadow-sm mb-3">
+          <div class="card-header">Perangkat Bisa / Tidak Bisa Dimonitor</div>
+          <div class="card-body">
+            <canvas id="chart-monitor" height="200"></canvas>
+          </div>
+        </div>
+
+        <div class="card shadow-sm">
+          <div class="card-header">Status Gate Sebelum Maintenance</div>
+          <div class="card-body">
+            <canvas id="chart-status-gate" height="200"></canvas>
+            <div id="status-gate-summary" class="mt-2 small text-muted"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal detail laporan -->
+  <div class="modal fade" id="detailModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Detail Laporan Preventive Maintenance</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="row mb-3">
+            <div class="col-md-6">
+              <div class="small text-muted">Timestamp</div>
+              <div id="detail-timestamp" class="fw-semibold"></div>
+            </div>
+            <div class="col-md-6">
+              <div class="small text-muted">Tanggal Pelaksanaan</div>
+              <div id="detail-tanggal" class="fw-semibold"></div>
+            </div>
+          </div>
+          <div class="row mb-3">
+            <div class="col-md-6">
+              <div class="small text-muted">Lokasi</div>
+              <div id="detail-lokasi" class="fw-semibold"></div>
+            </div>
+            <div class="col-md-6">
+              <div class="small text-muted">Nama Staff Pelaksana</div>
+              <div id="detail-staff" class="fw-semibold"></div>
+            </div>
+          </div>
+
+          <hr />
+
+          <div class="row mb-3 small">
+            <div class="col-md-6 mb-2">
+              <div class="text-muted">Kondisi Jaringan Gate Barrier</div>
+              <div id="detail-kondisi-jaringan"></div>
+            </div>
+            <div class="col-md-6 mb-2">
+              <div class="text-muted">Keseluruhan Gate Barrier</div>
+              <div id="detail-kondisi-overall"></div>
+            </div>
+            <div class="col-md-4 mb-2">
+              <div class="text-muted">Kondisi Sensor Barcode</div>
+              <div id="detail-kondisi-sensor"></div>
+            </div>
+            <div class="col-md-4 mb-2">
+              <div class="text-muted">Kondisi Raspberry Pi</div>
+              <div id="detail-kondisi-rpi"></div>
+            </div>
+            <div class="col-md-4 mb-2">
+              <div class="text-muted">Kondisi Motor Penggerak</div>
+              <div id="detail-kondisi-motor"></div>
+            </div>
+          </div>
+
+          <div class="row mb-3 small">
+            <div class="col-md-6 mb-2">
+              <div class="text-muted">Status Gate Sebelum Maintenance</div>
+              <div id="detail-status-gate"></div>
+            </div>
+            <div class="col-md-6 mb-2">
+              <div class="text-muted">Perangkat Bisa Di Monitor</div>
+              <div id="detail-monitor"></div>
+            </div>
+          </div>
+
+          <div class="row mb-3 small">
+            <div class="col-md-6 mb-2">
+              <div class="text-muted">Keluhan Pengguna</div>
+              <div id="detail-keluhan" class="border rounded p-2 bg-light"></div>
+            </div>
+            <div class="col-md-6 mb-2">
+              <div class="text-muted">Tindakan Perbaikan</div>
+              <div id="detail-tindakan" class="border rounded p-2 bg-light"></div>
+            </div>
+          </div>
+
+          <div class="row mb-3 small">
+            <div class="col-md-6 mb-2">
+              <div class="text-muted">Suku Cadang Yang Diganti</div>
+              <div id="detail-suku-cadang" class="border rounded p-2 bg-light"></div>
+            </div>
+            <div class="col-md-6 mb-2">
+              <div class="text-muted">Tanggal Perbaikan</div>
+              <div id="detail-tanggal-perbaikan"></div>
+            </div>
+          </div>
+
+          <div class="row mb-3 small">
+            <div class="col-12">
+              <div class="text-muted">Foto Terkait</div>
+              <div id="detail-photos" class="d-flex flex-wrap gap-2 mt-1"></div>
+              <div id="detail-photos-empty" class="text-muted mt-1" style="display: none;">
+                Tidak ada foto pada laporan ini.
+              </div>
+            </div>
+          </div>
+
+          <div class="small text-muted">Catatan:</div>
+          <ul class="small mb-0">
+            <li>Jika kolom tertentu kosong di spreadsheet, akan tampil "-" di sini.</li>
+            <li>Foto-foto tetap tersimpan di Google Drive; bisa ditambahkan ke dashboard jika dibutuhkan.</li>
+          </ul>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Tutup</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ====== KONFIGURASI ======
+    // Spreadsheet ID dan GID diambil dari URL yang Anda kirim:
+    // https://docs.google.com/spreadsheets/d/1pYFhATKwnr1PQjeAjRghk71yT03fOjq8Zb1WfGkJzP0/edit?gid=503271088#gid=503271088
+    const SPREADSHEET_ID = "1pYFhATKwnr1PQjeAjRghk71yT03fOjq8Zb1WfGkJzP0";
+    const SHEET_GID = "503271088"; // tab yang berisi data
+
+    // URL CSV langsung dari Google Sheet
+    // Pola dasar: https://docs.google.com/spreadsheets/d/SPREADSHEET_ID/export?format=csv&gid=SHEET_GID
+    const REAL_CSV_URL = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=${SHEET_GID}`;
+
+    // Untuk menghindari error CORS saat diakses via JavaScript di browser,
+    // kita lewati dulu ke layanan proxy publik (AllOrigins).
+    // Catatan: ini cocok untuk penggunaan internal / demo.
+    const CSV_URL = `https://api.allorigins.win/raw?url=${encodeURIComponent(REAL_CSV_URL)}`;
+
+    // Nama kolom berdasarkan header di spreadsheet Anda.
+    // Sesuaikan kalau ada perbedaan penulisan.
+    const COL_TIMESTAMP = "Timestamp";
+    const COL_TANGGAL = "Tanggal Pelaksanaan";
+    const COL_LOKASI = "Lokasi CTT (Pelabuhan)";
+    const COL_STAFF = "Nama Staff Pelaksana";
+    const COL_STATUS_GATE = "Status Gate Sebelum Maintenance";
+    const COL_MONITOR = "Apakah Perangkat Bisa Di Monitor";
+
+    // Kolom tambahan (opsional, jika ada di spreadsheet)
+    const COL_KONDISI_JARINGAN = "Kondisi Jaringan Gate Barier";
+    const COL_KONDISI_SENSOR = "Kondisi Sensor Barcode";
+    const COL_KONDISI_RPI = "Kondisi Rasberypi";
+    const COL_KONDISI_MOTOR = "Kondisi Barier Motor Penggerak";
+    const COL_KONDISI_OVERALL = "Keseluruhan Gate Barier";
+    const COL_KELUHAN = "Keluhan Pengguna";
+    const COL_TINDAKAN = "Tindakan Perbaikan";
+    const COL_SUKU_CADANG = "Suku Cadang Yang Diganti";
+    const COL_TANGGAL_PERBAIKAN = "Tanggal Perbaikan";
+
+    let rawData = [];
+    let chartLokasi = null;
+    let chartMonitor = null;
+    let chartStatusGate = null;
+
+    async function loadData() {
+      try {
+        const res = await fetch(CSV_URL, { cache: "no-store" });
+        if (!res.ok) {
+          throw new Error("Gagal mengambil data dari Google Sheet");
+        }
+        const csvText = await res.text();
+
+        const parsed = Papa.parse(csvText, {
+          header: true,
+          skipEmptyLines: true,
+        });
+
+        rawData = parsed.data;
+        clearError();
+        updateDashboard();
+        document.getElementById("last-updated").textContent = new Date().toLocaleString("id-ID");
+      } catch (err) {
+        console.error(err);
+        showError("Gagal memuat data dari Google Sheet. Cek koneksi, pengaturan share, atau coba refresh halaman.");
+      }
+    }
+
+    function showError(message) {
+      const alertArea = document.getElementById("alert-area");
+      alertArea.innerHTML = `
+        <div class="alert alert-danger alert-dismissible fade show" role="alert">
+          <strong>Gagal memuat data.</strong> ${message}
+          <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+      `;
+    }
+
+    function clearError() {
+      const alertArea = document.getElementById("alert-area");
+      alertArea.innerHTML = "";
+    }
+
+    function getActiveFilters() {
+      const lokasi = document.getElementById("filter-lokasi").value || "";
+      const search = document.getElementById("filter-search")?.value || "";
+      const start = document.getElementById("filter-start")?.value || "";
+      const end = document.getElementById("filter-end")?.value || "";
+      return { lokasi, search, start, end };
+    }
+
+    function updateDashboard() {
+      if (!Array.isArray(rawData) || rawData.length === 0) return;
+
+      // Sort data berdasarkan timestamp terbaru (jika tersedia)
+      const sorted = [...rawData].sort((a, b) => {
+        const ta = new Date(a[COL_TIMESTAMP] || a[COL_TANGGAL]);
+        const tb = new Date(b[COL_TIMESTAMP] || b[COL_TANGGAL]);
+        return tb - ta;
+      });
+
+      // KPI
+      const totalLaporan = sorted.length;
+      const lokasiSet = new Set();
+      let totalBisaMonitor = 0;
+      const lokasiCount = {};
+      let totalBisa = 0;
+      let totalTidakBisa = 0;
+      const lokasiStatusTerbaru = {};
+
+      sorted.forEach((row) => {
+        const lokasi = row[COL_LOKASI] || "Tidak diketahui";
+        lokasiSet.add(lokasi);
+        lokasiCount[lokasi] = (lokasiCount[lokasi] || 0) + 1;
+
+        // Simpan status gate terbaru per lokasi (data sudah di-sort terbaru->terlama)
+        if (!lokasiStatusTerbaru[lokasi]) {
+          const status = normalizeStatusGate(row[COL_STATUS_GATE]);
+          // Alasan ketidakgunaan: utamakan keluhan pengguna, fallback ke teks status asli
+          let reason = "";
+          if (status === "Tidak digunakan") {
+            const keluhan = (row[COL_KELUHAN] || "").toString().trim();
+            const rawStatus = (row[COL_STATUS_GATE] || "").toString().trim();
+            if (keluhan) {
+              reason = keluhan;
+            } else if (rawStatus) {
+              reason = rawStatus;
+            } else {
+              reason = "Alasan tidak tercantum";
+            }
+          }
+          lokasiStatusTerbaru[lokasi] = { status, reason };
+        }
+
+        const monitor = (row[COL_MONITOR] || "").toString().toLowerCase();
+        if (monitor.includes("bisa")) {
+          totalBisaMonitor++;
+          totalBisa++;
+        } else if (monitor.trim()) {
+          totalTidakBisa++;
+        }
+      });
+
+      document.getElementById("total-laporan").textContent = totalLaporan;
+      document.getElementById("total-lokasi").textContent = lokasiSet.size;
+      document.getElementById("total-bisa-monitor").textContent = totalBisaMonitor;
+
+      // Update ringkasan list CTT digunakan / tidak digunakan
+      const digunakanListEl = document.getElementById("list-gate-digunakan");
+      const tidakDigunakanListEl = document.getElementById("list-gate-tidak-digunakan");
+      if (digunakanListEl && tidakDigunakanListEl) {
+        digunakanListEl.innerHTML = "";
+        tidakDigunakanListEl.innerHTML = "";
+
+        const digunakanLokasi = [];
+        const tidakLokasi = [];
+
+        Object.entries(lokasiStatusTerbaru).forEach(([lokasi, info]) => {
+          const status = info?.status || "Digunakan";
+          const reason = info?.reason || "";
+          if (status === "Digunakan") {
+            digunakanLokasi.push(lokasi);
+          } else {
+            tidakLokasi.push({ lokasi, reason });
+          }
+        });
+
+        digunakanLokasi.sort().forEach((lok) => {
+          const li = document.createElement("li");
+          li.textContent = lok;
+          digunakanListEl.appendChild(li);
+        });
+        tidakLokasi
+          .sort((a, b) => a.lokasi.localeCompare(b.lokasi))
+          .forEach(({ lokasi, reason }) => {
+            const li = document.createElement("li");
+            li.textContent = reason
+              ? `${lokasi} – ${reason}`
+              : `${lokasi} – Alasan tidak tercantum`;
+            tidakDigunakanListEl.appendChild(li);
+          });
+
+        if (!digunakanLokasi.length) {
+          const li = document.createElement("li");
+          li.className = "text-muted";
+          li.textContent = "Tidak ada";
+          digunakanListEl.appendChild(li);
+        }
+        if (!tidakLokasi.length) {
+          const li = document.createElement("li");
+          li.className = "text-muted";
+          li.textContent = "Tidak ada";
+          tidakDigunakanListEl.appendChild(li);
+        }
+      }
+
+      // Isi dropdown filter lokasi
+      const filterLokasi = document.getElementById("filter-lokasi");
+      const currentValue = filterLokasi.value;
+      filterLokasi.innerHTML = '<option value="">Semua Lokasi</option>';
+      Array.from(lokasiSet)
+        .sort()
+        .forEach((lok) => {
+          const opt = document.createElement("option");
+          opt.value = lok;
+          opt.textContent = lok;
+          filterLokasi.appendChild(opt);
+        });
+      // kembalikan pilihan sebelumnya jika masih ada
+      if (currentValue && lokasiSet.has(currentValue)) {
+        filterLokasi.value = currentValue;
+      }
+
+      // Ambil filter aktif
+      const filters = getActiveFilters();
+
+      // Update tabel
+      renderTable(sorted, filters);
+
+      // Update chart per lokasi
+      renderChartLokasi(lokasiCount);
+
+      // Update chart bisa / tidak bisa dimonitor
+      renderChartMonitor(totalBisa, totalTidakBisa);
+
+      // Update chart status gate sebelum maintenance
+      renderChartStatusGate(sorted);
+    }
+
+    function renderTable(data, filters) {
+      const tbody = document.getElementById("table-body");
+      tbody.innerHTML = "";
+
+      const { lokasi, search, start, end } = filters || {};
+      const keyword = (search || "").toString().toLowerCase();
+
+      const filtered = data.filter((row) => {
+        // Filter lokasi
+        if (lokasi && (row[COL_LOKASI] || "") !== lokasi) return false;
+
+        // Filter tanggal (berdasarkan kolom Tanggal Pelaksanaan)
+        const tglStr = row[COL_TANGGAL] || row[COL_TIMESTAMP] || "";
+        let tgl = null;
+        if (tglStr) {
+          const parts = tglStr.split(/[\/-]/); // dukung format MM/DD/YYYY atau DD/MM/YYYY
+          if (parts.length === 3) {
+            // Coba langsung new Date; jika gagal tetap null
+            const d = new Date(tglStr);
+            if (!isNaN(d.getTime())) {
+              tgl = d;
+            }
+          } else {
+            const d = new Date(tglStr);
+            if (!isNaN(d.getTime())) tgl = d;
+          }
+        }
+
+        if (start) {
+          const startDate = new Date(start + "T00:00:00");
+          if (!tgl || tgl < startDate) return false;
+        }
+        if (end) {
+          const endDate = new Date(end + "T23:59:59");
+          if (!tgl || tgl > endDate) return false;
+        }
+
+        // Filter pencarian teks (lokasi / staff / keluhan)
+        if (keyword) {
+          const lokasiText = (row[COL_LOKASI] || "").toString().toLowerCase();
+          const staffText = (row[COL_STAFF] || "").toString().toLowerCase();
+          const keluhanText = (row[COL_KELUHAN] || "").toString().toLowerCase();
+          if (!lokasiText.includes(keyword) && !staffText.includes(keyword) && !keluhanText.includes(keyword)) {
+            return false;
+          }
+        }
+
+        return true;
+      });
+
+      // Tampilkan semua baris hasil filter (tanpa batas 50 baris)
+      filtered.forEach((row) => {
+        const tr = document.createElement("tr");
+
+        const hasPhotos = extractPhotoColumns(row).length > 0;
+        const fotoCellHtml = hasPhotos
+          ? '<button type="button" class="btn btn-sm btn-outline-primary view-photo-btn">View Photo</button>'
+          : '<span class="text-muted small">-</span>';
+
+        tr.innerHTML = `
+          <td>${row[COL_TANGGAL] || row[COL_TIMESTAMP] || ""}</td>
+          <td>${row[COL_LOKASI] || ""}</td>
+          <td>${getConditionValue(row, COL_KONDISI_JARINGAN)}</td>
+          <td>${getConditionValue(row, COL_KONDISI_SENSOR)}</td>
+          <td>${getConditionValue(row, COL_KONDISI_RPI)}</td>
+          <td>${getConditionValue(row, COL_KONDISI_MOTOR)}</td>
+          <td>${row[COL_KONDISI_OVERALL] || ""}</td>
+          <td>${normalizeStatusGate(row[COL_STATUS_GATE])}</td>
+          <td>${row[COL_MONITOR] || ""}</td>
+          <td class="keluhan-cell">${row[COL_KELUHAN] || ""}</td>
+          <td class="text-center">${fotoCellHtml}</td>
+        `;
+
+        // Klik baris membuka detail (termasuk foto)
+        tr.addEventListener("click", () => openDetailModal(row));
+
+        // Jika ada foto, tombol khusus untuk langsung lihat foto
+        if (hasPhotos) {
+          const btn = tr.querySelector(".view-photo-btn");
+          if (btn) {
+            btn.addEventListener("click", (e) => {
+              e.stopPropagation(); // jangan trigger klik baris dua kali
+              openDetailModal(row);
+              // Opsional: scroll ke bagian foto di dalam modal
+              setTimeout(() => {
+                const photosEl = document.getElementById("detail-photos");
+                if (photosEl) {
+                  photosEl.scrollIntoView({ behavior: "smooth", block: "start" });
+                }
+              }, 300);
+            });
+          }
+        }
+
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderChartLokasi(lokasiCount) {
+      const labels = Object.keys(lokasiCount).sort();
+      const values = labels.map((l) => lokasiCount[l]);
+
+      const ctx = document.getElementById("chart-lokasi").getContext("2d");
+      if (chartLokasi) chartLokasi.destroy();
+
+      chartLokasi = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "Jumlah Laporan",
+              data: values,
+              backgroundColor: "rgba(13, 110, 253, 0.5)",
+              borderColor: "#0d6efd",
+              borderWidth: 1,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { display: false },
+          },
+          scales: {
+            x: { title: { display: true, text: "Lokasi" } },
+            y: { beginAtZero: true, title: { display: true, text: "Laporan" } },
+          },
+        },
+      });
+    }
+
+    function renderChartMonitor(bisa, tidakBisa) {
+      const ctx = document.getElementById("chart-monitor").getContext("2d");
+      if (chartMonitor) chartMonitor.destroy();
+
+      chartMonitor = new Chart(ctx, {
+        type: "doughnut",
+        data: {
+          labels: ["Bisa dimonitor", "Tidak bisa / lain-lain"],
+          datasets: [
+            {
+              data: [bisa, tidakBisa],
+              backgroundColor: ["#198754", "#dc3545"],
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { position: "bottom" },
+          },
+        },
+      });
+    }
+
+    function renderChartStatusGate(data) {
+      const statusCount = {};
+      data.forEach((row) => {
+        const status = normalizeStatusGate(row[COL_STATUS_GATE]);
+        statusCount[status] = (statusCount[status] || 0) + 1;
+      });
+
+      const labels = Object.keys(statusCount).sort();
+      const values = labels.map((l) => statusCount[l]);
+
+      const ctx = document.getElementById("chart-status-gate").getContext("2d");
+      if (chartStatusGate) chartStatusGate.destroy();
+
+      chartStatusGate = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "Jumlah Laporan",
+              data: values,
+              backgroundColor: "rgba(255, 193, 7, 0.5)",
+              borderColor: "#ffc107",
+              borderWidth: 1,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => ` ${ctx.label}: ${ctx.parsed.y} laporan`,
+              },
+            },
+          },
+          scales: {
+            x: { title: { display: true, text: "Status Gate" } },
+            y: { beginAtZero: true, title: { display: true, text: "Jumlah Laporan" } },
+          },
+        },
+      });
+
+      // Tampilkan ringkasan angka di bawah grafik
+      const summaryEl = document.getElementById("status-gate-summary");
+      if (summaryEl) {
+        const digunakan = statusCount["Digunakan"] || 0;
+        const tidak = statusCount["Tidak digunakan"] || 0;
+        const total = digunakan + tidak;
+        const persen = (v) => (total ? ((v / total) * 100).toFixed(1) : "0.0");
+        summaryEl.innerHTML = `
+          <span class="me-2">Digunakan: <strong>${digunakan}</strong> (${persen(digunakan)}%)</span>
+          <span>Tidak digunakan: <strong>${tidak}</strong> (${persen(tidak)}%)</span>
+        `;
+      }
+    }
+
+    function safeText(value) {
+      return value && value.toString().trim() ? value : "-";
+    }
+
+    // Ambil nilai kondisi:
+    // 1. Jika kolom spesifik terisi, pakai itu
+    // 2. Jika kosong, pakai "Kondisi Keseluruhan Gate Barier" jika terisi
+    // 3. Jika masih kosong, tapi ada kolom kondisi lain bernilai "Normal",
+    //    anggap juga "Normal" (fallback umum)
+    function getConditionValue(row, colKey) {
+      const val = row[colKey];
+      if (val && val.toString().trim()) return val;
+
+      const overall = row[COL_KONDISI_OVERALL];
+      if (overall && overall.toString().trim()) return overall;
+
+      // Cek kondisi lain yang mungkin sudah terisi "Normal"
+      const candidates = [
+        row[COL_KONDISI_JARINGAN],
+        row[COL_KONDISI_SENSOR],
+        row[COL_KONDISI_RPI],
+        row[COL_KONDISI_MOTOR],
+        row[COL_KONDISI_OVERALL],
+      ];
+      for (const c of candidates) {
+        const t = (c || "").toString().trim().toLowerCase();
+        if (t === "normal") {
+          return "Normal";
+        }
+      }
+
+      return "";
+    }
+
+    // Konversi link Google Drive / lainnya menjadi URL gambar yang bisa ditampilkan
+    function buildImageUrl(raw) {
+      if (!raw) return "";
+      const text = raw.toString().trim();
+      if (!text) return "";
+
+      // Jika sel berisi beberapa URL, ambil URL pertama
+      const firstUrl = text
+        .split(/\s+/)
+        .find((part) => part.startsWith("http://") || part.startsWith("https://"));
+      if (!firstUrl) return "";
+
+      const url = firstUrl;
+
+      // Jika sudah bentuk uc?export=view, langsung pakai
+      if (url.includes("/uc?export=view")) return url;
+
+      // Bentuk open?id=FILE_ID
+      const openMatch = url.match(/open\\?id=([^&]+)/);
+      if (openMatch) {
+        return `https://drive.google.com/uc?export=view&id=${openMatch[1]}`;
+      }
+
+      // Bentuk /file/d/FILE_ID/
+      const fileMatch = url.match(/\/file\/d\/([^/]+)/);
+      if (fileMatch) {
+        return `https://drive.google.com/uc?export=view&id=${fileMatch[1]}`;
+      }
+
+      // Default: kembalikan URL apa adanya
+      return url;
+    }
+
+    // Ambil semua kolom foto dari satu baris (semua header yang mengandung kata "foto")
+    function extractPhotoColumns(row) {
+      const photos = [];
+      if (!row) return photos;
+
+      Object.keys(row).forEach((key) => {
+        if (!key.toLowerCase().includes("foto")) return;
+        const raw = row[key];
+        const url = buildImageUrl(raw);
+        if (!url) return;
+        photos.push({ label: key, url });
+      });
+
+      return photos;
+    }
+
+    // Normalisasi status gate menjadi hanya dua kategori:
+    // - "Digunakan"
+    // - "Tidak digunakan"
+    function normalizeStatusGate(raw) {
+      const text = (raw || "").toString().toLowerCase().trim();
+      if (!text) return "Tidak digunakan";
+      // Jika mengandung kata "tidak" atau variasinya, anggap tidak digunakan
+      if (text.includes("tidak") || text.includes("tdk") || text.includes("non aktif") || text.includes("non-aktif")) {
+        return "Tidak digunakan";
+      }
+      // Default semua status lain dianggap digunakan
+      return "Digunakan";
+    }
+
+    function openDetailModal(row) {
+      document.getElementById("detail-timestamp").textContent = safeText(row[COL_TIMESTAMP]);
+      document.getElementById("detail-tanggal").textContent = safeText(row[COL_TANGGAL]);
+      document.getElementById("detail-lokasi").textContent = safeText(row[COL_LOKASI]);
+      document.getElementById("detail-staff").textContent = safeText(row[COL_STAFF]);
+
+      document.getElementById("detail-kondisi-jaringan").textContent = safeText(getConditionValue(row, COL_KONDISI_JARINGAN));
+      document.getElementById("detail-kondisi-overall").textContent = safeText(row[COL_KONDISI_OVERALL]);
+      document.getElementById("detail-kondisi-sensor").textContent = safeText(getConditionValue(row, COL_KONDISI_SENSOR));
+      document.getElementById("detail-kondisi-rpi").textContent = safeText(getConditionValue(row, COL_KONDISI_RPI));
+      document.getElementById("detail-kondisi-motor").textContent = safeText(getConditionValue(row, COL_KONDISI_MOTOR));
+
+      document.getElementById("detail-status-gate").textContent = normalizeStatusGate(row[COL_STATUS_GATE]);
+      document.getElementById("detail-monitor").textContent = safeText(row[COL_MONITOR]);
+
+      document.getElementById("detail-keluhan").textContent = safeText(row[COL_KELUHAN]);
+      document.getElementById("detail-tindakan").textContent = safeText(row[COL_TINDAKAN]);
+      document.getElementById("detail-suku-cadang").textContent = safeText(row[COL_SUKU_CADANG]);
+      document.getElementById("detail-tanggal-perbaikan").textContent = safeText(row[COL_TANGGAL_PERBAIKAN]);
+
+      // Foto terkait
+      const photos = extractPhotoColumns(row);
+      const photosContainer = document.getElementById("detail-photos");
+      const photosEmpty = document.getElementById("detail-photos-empty");
+      if (photosContainer && photosEmpty) {
+        photosContainer.innerHTML = "";
+        if (photos.length) {
+          photosEmpty.style.display = "none";
+          photos.forEach(({ label, url }) => {
+            const wrapper = document.createElement("div");
+            wrapper.className = "border rounded p-1 bg-light text-center";
+            wrapper.style.width = "180px";
+            wrapper.innerHTML = `
+              <a href="${url}" target="_blank" rel="noopener noreferrer" class="d-block mb-1">
+                <img src="${url}" alt="${label}" class="img-fluid rounded" style="height: 160px; width: 100%; object-fit: cover;" />
+              </a>
+              <div class="small text-truncate" title="${label}">${label}</div>
+            `;
+            photosContainer.appendChild(wrapper);
+          });
+        } else {
+          photosEmpty.style.display = "block";
+        }
+      }
+
+      const modalEl = document.getElementById("detailModal");
+      const modal = new bootstrap.Modal(modalEl);
+      modal.show();
+    }
+
+    // Event listener filter
+    const filterLokasiEl = document.getElementById("filter-lokasi");
+    if (filterLokasiEl) {
+      filterLokasiEl.addEventListener("change", () => {
+        if (!Array.isArray(rawData) || rawData.length === 0) return;
+        const sorted = [...rawData].sort((a, b) => {
+          const ta = new Date(a[COL_TIMESTAMP] || a[COL_TANGGAL]);
+          const tb = new Date(b[COL_TIMESTAMP] || b[COL_TANGGAL]);
+          return tb - ta;
+        });
+        const filters = getActiveFilters();
+        renderTable(sorted, filters);
+      });
+    }
+
+    const filterInputs = [
+      document.getElementById("filter-search"),
+      document.getElementById("filter-start"),
+      document.getElementById("filter-end"),
+    ].filter(Boolean);
+
+    filterInputs.forEach((el) => {
+      el.addEventListener("input", () => {
+        if (!Array.isArray(rawData) || rawData.length === 0) return;
+        const sorted = [...rawData].sort((a, b) => {
+          const ta = new Date(a[COL_TIMESTAMP] || a[COL_TANGGAL]);
+          const tb = new Date(b[COL_TIMESTAMP] || b[COL_TANGGAL]);
+          return tb - ta;
+        });
+        const filters = getActiveFilters();
+        renderTable(sorted, filters);
+      });
+    });
+
+    // Load pertama kali
+    loadData();
+    // Auto refresh tiap 60 detik (realtime sederhana)
+    setInterval(loadData, 60000);
+  </script>
+</body>
+</html>
